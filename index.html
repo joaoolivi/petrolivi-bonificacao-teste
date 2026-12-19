@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Petrolivi · Bonificação dos motoristas</title>
+<meta name="claude:search" content="App de teste (PWA) do plano de bonificação dos motoristas de uma transportadora de combustível. O motorista vê a pontuação do mês e quanto falta para 80 pontos e faz o checklist do caminhão com foto; o borracheiro lança calibragens; o escritório importa viagens e abastecimentos e lança infrações; a diretoria aprova e publica a apuração. Funciona com dados fictícios ou ligado a um banco Supabase.">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Petrolivi">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-180.png">
+<style>
+:root{color-scheme:light;--bg:#ffffff;--bg2:#f3f6f6;--ink:#14161a;--mut:#5b6470;--line:#dfe5e6;--ac:#048a54;--ac-ink:#ffffff;--ac2:#e6f3ec;--marca:#048a54;--marca2:#ffff00;--ok:#067647;--okbg:#e6f4ec;--warn:#b54708;--warnbg:#fdf1e6;--bad:#b42318;--badbg:#fdecea}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0d1416;--bg2:#152024;--ink:#eef2f2;--mut:#9fb0b3;--line:#26363a;--ac:#3fbf86;--ac-ink:#06130d;--ac2:#10291d;--marca:#3fbf86;--marca2:#e6e600;--ok:#4cc38a;--okbg:#10301f;--warn:#f2a65a;--warnbg:#33230f;--bad:#f07a6e;--badbg:#3a1612}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0d1416;--bg2:#152024;--ink:#eef2f2;--mut:#9fb0b3;--line:#26363a;--ac:#3fbf86;--ac-ink:#06130d;--ac2:#10291d;--marca:#3fbf86;--marca2:#e6e600;--ok:#4cc38a;--okbg:#10301f;--warn:#f2a65a;--warnbg:#33230f;--bad:#f07a6e;--badbg:#3a1612}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,"Helvetica Neue",Helvetica,sans-serif;overflow-x:clip;
+padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+h1,h2,h3{color:var(--ink);line-height:1.15;margin:0 0 .4em}
+h1{font-size:clamp(24px,4vw,34px);font-weight:700}h2{font-size:20px;font-weight:700}h3{font-size:16px;font-weight:600}
+p{margin:.3em 0 .8em}small,.mut{color:var(--mut)}
+a{color:var(--ac)}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.btn{min-height:44px;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font-weight:600}
+.btn.pri{background:var(--ac);border-color:var(--ac);color:var(--ac-ink)}
+.btn.perigo{color:var(--bad);border-color:var(--bad)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.peq{min-height:36px;padding:6px 12px;font-size:14px}
+input,select,textarea{width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+textarea{min-height:80px}
+label{display:block;font-weight:600;font-size:14px;margin:12px 0 4px}
+label.lin{display:flex;gap:10px;align-items:center;font-weight:500}
+label.lin input{width:auto;min-height:0}
+.topo{position:sticky;top:0;z-index:5;background:var(--bg);color:var(--ink);padding:8px 16px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;border-bottom:3px solid var(--marca);box-shadow:0 3px 0 0 var(--marca2)}
+.topo b{font-size:17px;color:var(--ink)}
+.topo .logo{height:34px;width:auto;display:block}
+.topo .nome{display:flex;align-items:center;gap:10px;line-height:1.1}
+.topo .nome small{display:block;font-size:12px;color:var(--mut);font-weight:400}
+.topo select{width:auto;min-height:36px;padding:4px 8px;background:var(--bg);color:var(--ink);border:1px solid var(--line);font-size:14px}
+.topo .esp{flex:1}
+.topo .quem{font-size:14px;opacity:.9}
+.topo .btn{min-height:36px;padding:4px 12px;background:transparent;color:var(--ink);border-color:var(--line);font-size:14px}
+.abas{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);padding:0 12px;background:var(--bg);position:sticky;top:56px;z-index:4}
+.abas button{border:0;background:none;padding:12px 12px;min-height:44px;font-weight:600;color:var(--mut);border-bottom:3px solid transparent;white-space:nowrap;flex:none}
+.abas button[aria-selected=true]{color:var(--ink);border-color:var(--ac)}
+.abas .n{display:inline-block;min-width:20px;padding:0 6px;margin-left:4px;border-radius:10px;background:var(--bad);color:#fff;font-size:12px}
+main{max-width:1240px;margin:0 auto;padding:18px 16px 60px}
+.faixa{background:var(--warnbg);color:var(--ink);padding:8px 16px;font-size:14px;border-bottom:1px solid var(--line)}
+.grade{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.cartao{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--bg)}
+.cartao.tom{background:var(--bg2)}
+.numeros{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));margin:12px 0 18px}
+.numeros div{border-left:4px solid var(--ac);padding:4px 12px}
+.numeros b{display:block;font-size:26px;line-height:1.1}
+.numeros span{font-size:13px;color:var(--mut)}
+.pill{display:inline-block;padding:2px 10px;border-radius:20px;font-size:13px;font-weight:600;background:var(--bg2);color:var(--ink)}
+.pill.ok{background:var(--okbg);color:var(--ok)}.pill.warn{background:var(--warnbg);color:var(--warn)}.pill.bad{background:var(--badbg);color:var(--bad)}.pill.ac{background:var(--ac2);color:var(--ac)}
+.acoes{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.alertas{list-style:none;padding:0;margin:8px 0 16px}
+.alertas li{padding:8px 12px;border-left:4px solid var(--warn);background:var(--warnbg);margin:6px 0;border-radius:4px;font-size:14px}
+.alertas li.bad{border-color:var(--bad);background:var(--badbg)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--mut);font-weight:600}
+tr.clic{cursor:pointer}tr.clic:hover{background:var(--bg2)}
+tr.apto td:first-child{border-left:4px solid var(--ok)}
+tr.fora td:first-child{border-left:4px solid transparent}
+td.z{color:var(--mut)}
+.medidor{position:relative;height:16px;border-radius:8px;background:var(--bg2);overflow:hidden;margin:10px 0 4px}
+.medidor i{position:absolute;inset:0 auto 0 0;background:var(--ac);border-radius:8px}
+.medidor i.pend{background:repeating-linear-gradient(45deg,var(--ac2),var(--ac2) 6px,transparent 6px,transparent 12px);border-radius:0}
+.medidor s{position:absolute;top:-2px;bottom:-2px;width:3px;background:var(--ink)}
+.placar{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.placar b{font-size:64px;line-height:1;font-weight:700}
+.crit{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.crit .barra{grid-column:1/-1;height:8px;border-radius:4px;background:var(--bg2);overflow:hidden}
+.crit .barra i{display:block;height:100%;background:var(--ac)}
+.crit small{grid-column:1/-1}
+.crit-btn{cursor:pointer;border-radius:8px}.crit-btn:hover,.crit-btn:focus-visible{background:var(--bg2);outline:none}
+.ver{font-weight:400;font-size:.85em;color:var(--ac)}
+.placar-btn{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.det-topo{font-size:1.05em}.det-sec{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}.det-sec h3{margin:0 0 6px}.det-sec h4{margin:10px 0 4px;font-size:.95em}
+.det-lista{margin:0;padding-left:20px}.det-lista li{margin:3px 0}.det-lista.falta li{color:var(--warn,#8a5a00)}.neg{color:var(--bad,#b3261e);font-weight:600}
+.recado{font-size:1.1em;line-height:1.5}
+.itens{display:grid;gap:8px}
+.item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;flex:none}
+.seg button{border:0;background:var(--bg);padding:8px 12px;min-height:40px;font-weight:600;font-size:14px}
+.seg button[aria-pressed=true].okb{background:var(--okbg);color:var(--ok)}
+.seg button[aria-pressed=true].badb{background:var(--badbg);color:var(--bad)}
+.seg button[aria-pressed=true].neu{background:var(--ac2);color:var(--ac)}
+.cam{width:100%;max-width:380px;display:block;margin:8px auto;touch-action:manipulation}
+.cam .corpo{fill:var(--bg2);stroke:var(--line);stroke-width:1.5}
+.cam .eixo{stroke:var(--mut);stroke-width:3}
+.cam .rotulo{fill:var(--mut);font-size:11px;font-family:inherit}
+.cam .pn{stroke:var(--ink);stroke-width:1.2;cursor:pointer}
+.cam .pn.pend{fill:var(--line)}.cam .pn.ok{fill:var(--ok)}.cam .pn.bad{fill:var(--bad)}.cam .pn.warn{fill:var(--warn)}
+.cam .pn.sel{stroke:var(--ac);stroke-width:3}
+.cam .pn:focus{outline:none;stroke:var(--ac);stroke-width:3}
+.legenda{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;font-size:13px;color:var(--mut)}
+.legenda i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.fogo{font-size:28px;font-weight:700;letter-spacing:1px}
+.fotos{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.fotos img{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
+.lista{list-style:none;padding:0;margin:0}
+.lista li{padding:10px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.vazio{padding:18px;text-align:center;color:var(--mut);border:1px dashed var(--line);border-radius:12px}
+.capa{min-height:calc(100vh - 40px);display:grid;place-items:center;padding:20px}
+.capa .caixa{max-width:520px;width:100%}
+.capa .marca{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.capa .marca{flex-direction:column;align-items:flex-start;gap:14px}
+.capa .marca img{width:auto;height:84px;border-radius:0}
+.aviso-box{padding:12px 14px;border-radius:10px;background:var(--bg2);font-size:14px;margin:12px 0}
+.aviso-box.bad{background:var(--badbg)}
+dialog{border:0;border-radius:16px;padding:0;max-width:min(640px,94vw);width:100%;background:var(--bg);color:var(--ink);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+dialog .cab{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+dialog .corpo{padding:14px 16px;max-height:70vh;overflow:auto}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;max-width:92vw;display:none}
+.duas{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+code{background:var(--bg2);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+@media(max-width:600px){.topo{top:0}.abas{top:0;position:static}.placar b{font-size:52px}th,td{padding:7px 6px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Viagem do motorista em fases: letra grande, um botão principal por tela */
+.fase{max-width:560px;margin:0 auto;font-size:19px}
+.fase h1{font-size:32px;margin:2px 0 4px}
+.fase label{font-size:19px;margin:20px 0 6px}
+.fase input.grande,.fase select.grande{font-size:28px;min-height:64px;padding:8px 16px;border-radius:12px;border-width:2px}
+.fase-btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:66px;font-size:21px;margin-top:14px;border-radius:14px;text-align:center}
+.fase-link{display:block;width:100%;margin-top:18px;border:0;background:transparent;color:var(--mut);font-size:17px;text-decoration:underline;min-height:48px;font-weight:500}
+.fase-topo{margin-bottom:6px}
+.fase-passos{display:flex;gap:6px;margin:4px 0 10px}
+.fase-passos span{flex:1;height:8px;border-radius:4px;background:var(--line)}
+.fase-passos span.feito{background:var(--ac)}
+.fase-passos span.agora{background:var(--ac);box-shadow:0 0 0 2px var(--marca2) inset}
+.fase-n{font-size:15px;color:var(--mut);margin:0;font-weight:700;letter-spacing:.03em;text-transform:uppercase}
+.fase-sub{font-size:20px;margin:0 0 10px}
+.fase-notas{list-style:none;padding:0;margin:16px 0 6px}
+.fase-notas li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 2px;border-bottom:2px solid var(--line)}
+.fase-notas .btn.pri{min-height:58px;font-size:20px;padding:10px 24px}
+.fase-notas .btn.peq{min-height:44px;font-size:16px}
+.nf-grande{font-size:30px;font-weight:700;color:var(--ink)}
+.fase-notas li.feita .nf-grande{color:var(--mut)}
+.fase-ok{color:var(--ok);font-weight:700;font-size:18px}
+.fase-certo{font-size:22px;margin:14px 0 0}
+.fase-conta{font-size:24px;margin:12px 0}
+.fase-vazio{font-size:21px;color:var(--mut);text-align:center;padding:28px 12px;border:2px dashed var(--line);border-radius:14px;margin:16px 0}
+.fase-dica{color:var(--mut);font-size:18px;text-align:center;margin:10px 0}
+.fase-dica.grande{font-size:21px;color:var(--ink);text-align:left}
+.fase-mais,.fase-hist,.lc-mais{margin-top:24px}
+.fase-mais summary,.fase-hist summary,.lc-mais summary{font-size:17px;color:var(--mut);cursor:pointer;min-height:48px;display:flex;align-items:center}
+.fase-hist{max-width:560px;margin-left:auto;margin-right:auto}
+.fase .fotos img{width:140px;height:140px}
+.fase .aviso-box{font-size:18px}
+.aviso-box.ok{background:var(--okbg);color:var(--ok);font-weight:600}
+.lc-msg{font-size:19px;margin:12px 0}
+</style>
+</head>
+<body>
+<div id="app"><div class="capa"><div class="caixa"><h1>Bonificação dos motoristas</h1><p class="mut">Petrolivi · carregando o app...</p></div></div></div>
+<dialog id="dlg"><div class="cab"><h2 id="dlg-tit"></h2><button class="btn peq" id="dlg-fechar" type="button">Fechar</button></div><div class="corpo" id="dlg-corpo"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
+<script src="motor.js"></script>
+<script src="demo-dados.js"></script>
+<script src="demo-extra.js"></script>
+<script src="vendor/zxing.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
