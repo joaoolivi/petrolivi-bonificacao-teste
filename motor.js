@@ -73,6 +73,8 @@
     const doMes = arr => (arr || []).filter(x => x.competencia === c.id);
     const viagens = doMes(d.viagens);
     const abast = doMes(d.abastecimentos);
+    // Carregamentos do rodotrem lançados à mão pelo escritório (arquivo 12): cada um conta como 1 viagem
+    const carreg = doMes(d.carregamentos);
     const infr = doMes(d.infracoes);
     const rotas = doMes(d.rotas);
     const calib = (d.calibragens || []).filter(x => dentro(x.data, c));
@@ -81,12 +83,13 @@
     // Diários de viagem lançados pelo motorista no app (arquivo 08): valem como provisórios
     const diarios = (d.diarios || []).filter(x => x.competencia === c.id && ['concluida', 'conferida'].includes(x.status));
     const temViagens = viagens.length > 0;
+    const temCarreg = carreg.length > 0;
     const temAbast = abast.length > 0;
     const alertasGerais = [];
 
     // Lançamentos sem motorista: placa sem vínculo no cadastro
     const semMot = new Set();
-    for (const x of viagens.concat(abast)) {
+    for (const x of viagens.concat(abast, carreg)) {
       if (!x.motorista_id) {
         const m = motoristaDaPlaca(vinc, x.placa, x.data || c.fim);
         if (m) x.motorista_id = m; else semMot.add(x.placa || '(sem placa)');
@@ -118,13 +121,13 @@
     const linhas = ativos.map(m => {
       const alertas = [];
       const minhas = arr => arr.filter(x => x.motorista_id === m.id);
-      const mv = minhas(viagens), ma = minhas(abast), mc = minhas(calib), mk = minhas(check), mi = minhas(infr);
+      const mv = minhas(viagens), ma = minhas(abast), mc = minhas(calib), mk = minhas(check), mi = minhas(infr), mcar = minhas(carreg);
       const mr = rotas.find(x => x.motorista_id === m.id);
 
       // Tipo do caminhão: placa com mais km no mês; senão a placa vinculada
       const kmPorPlaca = {};
       for (const a of ma) kmPorPlaca[a.placa] = (kmPorPlaca[a.placa] || 0) + num(a.km);
-      for (const v of mv) if (!(v.placa in kmPorPlaca)) kmPorPlaca[v.placa] = 0;
+      for (const v of mv.concat(mcar)) if (!(v.placa in kmPorPlaca)) kmPorPlaca[v.placa] = 0;
       let placa = Object.keys(kmPorPlaca).sort((a, b) => kmPorPlaca[b] - kmPorPlaca[a])[0];
       if (!placa) {
         const v = vinc.filter(x => x.motorista_id === m.id && x.inicio <= c.fim && (!x.fim || x.fim >= c.inicio))
@@ -138,15 +141,18 @@
 
       const crit = {};
       // Produtividade
-      const nViagens = mv.reduce((s, x) => s + num(x.viagens), 0);
+      const nRel = mv.reduce((s, x) => s + num(x.viagens), 0);
+      const nViagens = nRel + mcar.length;
+      const ehRodo = mcar.length > 0 || !!(tipo && tipo.codigo === 'rodotrem');
+      const txtViagens = nRel ? `${nRel} viagens + ${mcar.length} carregamento(s) de rodotrem` : `${mcar.length} carregamento(s) de rodotrem`;
       const meta = tipo ? metaViagens(tipo, R) : 0;
       const pProd = meta > 0 ? r2(Math.min(nViagens / meta, 1) * R.peso_produtividade) : 0;
       const md = diarios.filter(x => x.motorista_id === m.id);
       const nConf = md.filter(x => x.status === 'conferida').length;
-      if (temViagens) {
+      if (mv.length || mcar.length || (temViagens && !ehRodo)) {
         crit.produtividade = {
-          pontos: pProd, peso: R.peso_produtividade, status: mv.length ? 'ok' : 'sem_dado',
-          detalhe: `${nViagens} de ${r2(meta)} viagens`, no_app: md.length
+          pontos: pProd, peso: R.peso_produtividade, status: (mv.length || mcar.length) ? 'ok' : 'sem_dado',
+          detalhe: mcar.length ? `${txtViagens} (meta ${r2(meta)})` : `${nViagens} de ${r2(meta)} viagens`, no_app: md.length, carregamentos: mcar.length, feitas: nViagens, meta: r2(meta)
         };
         if (md.length && md.length !== nViagens) alertas.push(`App tem ${md.length} viagem(ns) lançada(s) e o relatório tem ${nViagens}: conferir os diários`);
       } else if (md.length) {
@@ -158,7 +164,7 @@
       } else {
         crit.produtividade = {
           pontos: 0, peso: R.peso_produtividade, status: 'pendente', no_app: 0,
-          detalhe: 'Aguardando a importação do relatório de viagens'
+          detalhe: ehRodo ? 'Aguardando o lançamento dos carregamentos do rodotrem' : 'Aguardando a importação do relatório de viagens'
         };
       }
       // Autonomia

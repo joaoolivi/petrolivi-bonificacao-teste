@@ -1,7 +1,7 @@
 /* Service worker do app de teste: guarda as telas para abrir rápido e mostra os avisos.
    Não guarda nada do Supabase (dados e fotos vão sempre pela rede). */
-const CACHE = 'bonif-v8';
-const ARQUIVOS = ['./', './index.html', './app.js', './motor.js', './config.js', './demo-dados.js', './demo-extra.js', './vendor/zxing.min.js',
+const CACHE = 'bonif-v9';
+const ARQUIVOS = ['./', './index.html', './app.js', './motor.js', './config.js', './demo-dados.js', './demo-extra.js', './vendor/zxing.min.js', './leitor-gescor.js',
   './manifest.webmanifest', './icone-192.png', './icone-512.png', './icone-512-mascara.png', './icone-180.png', './logo-petrolivi.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {

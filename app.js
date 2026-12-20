@@ -57,7 +57,7 @@
     viagem: 'Viagens', diarios: 'Diários de viagem'
   };
   // Tabelas dos arquivos 04 e 05: se ainda não foram rodados no Supabase, o app segue sem elas
-  const TABELAS_EXTRA = ['checklist_modelos', 'checklist_itens', 'checklist_registros', 'layouts', 'layout_eixos', 'layout_posicoes', 'pneus', 'calibragem_pneus', 'vinculos_historico', 'diarios_viagem', 'diario_notas', 'cadastros_motorista'];
+  const TABELAS_EXTRA = ['checklist_modelos', 'checklist_itens', 'checklist_registros', 'layouts', 'layout_eixos', 'layout_posicoes', 'pneus', 'calibragem_pneus', 'vinculos_historico', 'diarios_viagem', 'diario_notas', 'cadastros_motorista', 'carregamentos_rodotrem', 'motorista_apelidos'];
   const DIAS_SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
   const nomeDefeito = d => d.item_nome || NOME_ITEM[d.item] || d.item;
 
@@ -112,6 +112,7 @@
   const hojeISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
   const somaDias = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
   const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
+  const somarDias = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   // dia de um carimbo de hora no horário de Brasília (igual ao banco: at time zone 'America/Sao_Paulo')
   const dataSP = ts => { if (!ts) return null; const t = new Date(ts); if (isNaN(t)) return String(ts).slice(0, 10); return new Date(t.getTime() - 3 * 3600000).toISOString().slice(0, 10); };
   const uuid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() :
@@ -241,6 +242,7 @@
       for (const v of d.veiculos || []) if (!v.layout) { const t = (d.tipos || []).find(y => y.codigo === v.tipo); if (t && t.layout_padrao) v.layout = t.layout_padrao; }
       if (d._diarios_v !== 2) { this.semearDiarios(d); d._diarios_v = 2; }
       if (d._cadastro_v !== 1) { this.semearCadastro(d); d._cadastro_v = 1; }
+      if (d._rodo_v !== 1) { this.semearRodotrem(d); d._rodo_v = 1; }
       if (!d.vinculos_historico.length) for (const v of d.vinculos || []) {
         d.vinculos_historico.push({ id: uuid(), vinculo_id: v.id, acao: 'inicio', motorista_id: v.motorista_id, placa: v.placa, inicio: v.inicio, fim: v.fim || null,
           motivo: v.motivo || 'cadastro inicial', feito_por: null, feito_em: (v.inicio || hojeISO()) + 'T08:00:00.000Z' });
@@ -461,6 +463,36 @@
       this.salvar();
       return { notas_conferidas: marcadas, diarios_conferidos: fechados, do_relatorio_sem_app: naoAchadas, do_app_sem_relatorio: sobra, nf_pendentes: pend };
     },
+    // ---- carregamentos do rodotrem (arquivo 12): alguns de exemplo no mês aberto ----
+    semearRodotrem(d) {
+      const c = (d.competencias || []).find(x => x.status === 'aberta');
+      if (!c) return;
+      const hoje = hojeISO(), lim = hoje < c.fim ? hoje : c.fim;
+      const rodos = (d.veiculos || []).filter(v => v.tipo === 'rodotrem' && v.ativo !== false).map(v => v.placa).sort().slice(0, 2);
+      const exemplos = [[0, 3, 45000, 'S10'], [0, 9, 45000, 'S500'], [0, 15, 42000, 'S10'], [1, 5, 40000, 'S10'], [1, 12, 45000, 'S10']];
+      for (const [i, dia, litros, produto] of exemplos) {
+        const placa = rodos[i]; if (!placa) continue;
+        const data = somarDias(c.inicio, dia); if (data > lim) continue;
+        d.carregamentos_rodotrem.push({ id: uuid(), competencia: c.id, data, placa, motorista_id: window.Motor.motoristaDaPlaca(d.vinculos || [], placa, data),
+          origem: 'Base de exemplo → Cliente de exemplo', litros, produto, obs: null, criado_por: null, criado_em: data + 'T10:00:00.000Z' });
+      }
+    },
+    prepCarregamento(r) {
+      if (!['escritorio', 'diretoria'].includes(S.perfil.papel)) throw new Error('Só o escritório e a Diretoria lançam carregamentos do rodotrem');
+      r.origem = String(r.origem || '').trim();
+      if (!r.origem) throw new Error('Informe a origem e o destino');
+      if (!(num(r.litros) > 0)) throw new Error('Informe os litros carregados');
+      if (!r.data) throw new Error('Informe a data do carregamento');
+      if (!r.competencia) r.competencia = window.Motor.competenciaDaData(r.data).id;
+      this.checarAberta(r.competencia, r.data);
+      if (!r.motorista_id) r.motorista_id = window.Motor.motoristaDaPlaca(this.d.vinculos, r.placa, r.data);
+      r.criado_por = S.perfil.id || null; r.criado_em = new Date().toISOString();
+    },
+    checarAberta(comp, data) {
+      const c = this.d.competencias.find(x => x.id === comp);
+      if (!c) throw new Error(`O mês da bonificação de ${dataBR(data)} ainda não foi aberto`);
+      if (c.status !== 'aberta') throw new Error(`O mês ${comp} já foi enviado à Diretoria. Para lançar, ele precisa voltar para lançamentos.`);
+    },
     // ---- cadastro do motorista (arquivo 10) ----
     semearCadastro(d) {
       (d.motoristas || []).forEach((m, i) => {
@@ -561,6 +593,8 @@
       d.vinculos = d.vinculos.filter(v => v.motorista_id === mid);
       d.vinculos_historico = [];
       d.cadastros_motorista = [];
+      d.motorista_apelidos = [];
+      d.carregamentos_rodotrem = (d.carregamentos_rodotrem || []).filter(k => k.motorista_id === mid);
       d.checklists = d.checklists.filter(k => ok(k.placa, k.data));
       d.calibragens = d.calibragens.filter(k => ok(k.placa, k.data));
       d.defeitos = d.defeitos.filter(k => ok(k.placa, dataSP(k.aberto_em)));
@@ -604,6 +638,7 @@
       if (t === 'calibragem_pneus') this.conferirPneu(r);
       if (t === 'diarios_viagem') this.prepDiario(r, null);
       if (t === 'diario_notas') this.prepNota(r, null);
+      if (t === 'carregamentos_rodotrem') this.prepCarregamento(r);
       if (t === 'veiculos' && !r.layout) { const tp = this.d.tipos.find(y => y.codigo === r.tipo); r.layout = tp ? tp.layout_padrao || null : null; }
       if (!this.d[t]) this.d[t] = [];
       this.d[t].push(r);
@@ -746,6 +781,10 @@
         if (x.entregue_em || dv.status !== 'em_rota') throw new Error('Essa NF não pode mais sair da viagem');
       }
       if (t === 'diarios_viagem' && S.perfil.papel !== 'diretoria') throw new Error('Só a Diretoria apaga um diário. Use Cancelar.');
+      if (t === 'carregamentos_rodotrem') {
+        if (!['escritorio', 'diretoria'].includes(S.perfil.papel)) throw new Error('Só o escritório e a Diretoria excluem carregamentos');
+        for (const x of this.d[t].filter(x => Object.keys(filtro).every(k => x[k] === filtro[k]))) this.checarAberta(x.competencia, x.data);
+      }
       this.d[t] = this.d[t].filter(x => !Object.keys(filtro).every(k => x[k] === filtro[k])); this.salvar();
     },
     checarTrava(comp) {
@@ -932,7 +971,7 @@
     return window.Motor.calcular(clone({
       regua: d.regua, tipos: d.tipos, motoristas: d.motoristas, veiculos: d.veiculos, vinculos: d.vinculos,
       competencia: comp, viagens: d.viagens, abastecimentos: d.abastecimentos, calibragens: d.calibragens,
-      checklists: d.checklists, defeitos: d.defeitos, infracoes: d.infracoes, rotas: d.rotas, diarios: d.diarios_viagem || []
+      checklists: d.checklists, defeitos: d.defeitos, infracoes: d.infracoes, rotas: d.rotas, diarios: d.diarios_viagem || [], carregamentos: d.carregamentos_rodotrem || []
     }), regua || d.regua);
   }
   // Depois de aprovada, vale a foto tirada no envio à Diretoria
@@ -1328,9 +1367,10 @@
     const dv = (S.dados.diarios_viagem || []).filter(x => x.motorista_id === mid && x.competencia === c.id && x.status !== 'cancelada')
       .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : a.numero - b.numero));
     const relV = (S.dados.viagens || []).filter(x => x.competencia === c.id && x.motorista_id === mid);
-    const mProd = /([\d.,]+) de ([\d.,]+)/.exec(cr.produtividade.detalhe || '');
+    const carV = (S.dados.carregamentos_rodotrem || []).filter(x => x.competencia === c.id && x.motorista_id === mid).sort((a, b) => (a.data < b.data ? -1 : 1));
+    const mProd = cr.produtividade.meta !== undefined ? [null, String(cr.produtividade.feitas), String(cr.produtividade.meta)] : /([\d.,]+) de ([\d.,]+)/.exec(cr.produtividade.detalhe || '');
     const pf = [];
-    if (cr.produtividade.status === 'pendente') pf.push('O escritório ainda vai importar o relatório de viagens do mês.');
+    if (cr.produtividade.status === 'pendente') pf.push(/rodotrem/.test(cr.produtividade.detalhe || '') ? 'O escritório ainda vai lançar os carregamentos do rodotrem.' : 'O escritório ainda vai importar o relatório de viagens do mês.');
     else if (mProd) {
       const feitas = Number(mProd[1].replace(',', '.')), meta = Number(mProd[2].replace(',', '.'));
       if (meta > feitas) pf.push(`Faltam ${String(Math.round((meta - feitas) * 10) / 10).replace('.', ',')} viagem(ns) para a meta do mês (${String(meta).replace('.', ',')}).`);
@@ -1339,6 +1379,7 @@
     if (aConf && !relV.length) pf.push(`${aConf} viagem(ns) lançada(s) no app ainda não conferida(s) pelo escritório.`);
     sec.produtividade = {
       feito: (relV.length ? relV.map(x => `Relatório de viagens: <b>${num(x.viagens)}</b> viagem(ns) na placa ${h(x.placa)}`) : [])
+        .concat(carV.map(x => `Carregamento do rodotrem · ${dm(x.data)} · ${h(x.placa)} · ${h(x.origem)}`))
         .concat(dv.map(x => `Diário nº ${h(x.numero)} · ${dm(x.data)} · ${h(stV[x.status] || x.status)}`)),
       vazio: 'Nenhuma viagem lançada no app neste mês.', falta: pf
     };
@@ -2595,26 +2636,333 @@
     const c = compAtual();
     if (!c) { el.innerHTML = barraComp(el) + '<div class="vazio">Abra o mês antes de importar.</div>'; ligarBarraComp(el); return; }
     const bloqueado = c.status !== 'aberta';
-    const nV = S.dados.viagens.filter(v => v.competencia === c.id).length, nA = S.dados.abastecimentos.filter(v => v.competencia === c.id).length;
-    el.innerHTML = `${barraComp(el)}<h1>Importar relatórios do mês</h1>
-      <p class="mut">Uma vez por mês, depois do dia 25. Aceita CSV com ponto e vírgula ou vírgula, e número com vírgula decimal. O motorista sai do cadastro placa x motorista, pela placa e pela data.</p>
-      ${bloqueado ? '<div class="aviso-box bad">Este mês já foi enviado à Diretoria. Para importar de novo, ele precisa voltar para lançamentos.</div>' : ''}
-      <div class="duas">
-        <section class="cartao"><h2>Viagens</h2><p class="mut">Colunas: <code>placa;viagens;km;fonte</code> · já importadas: ${nV} linha(s). <a href="modelos/modelo_viagens.csv" download>Modelo</a></p>
-          <input type="file" accept=".csv,.txt,text/csv" data-imp="viagens" ${bloqueado ? 'disabled' : ''}><div id="prev-viagens"></div></section>
-        <section class="cartao"><h2>Abastecimento</h2><p class="mut">Colunas: <code>placa;data;km;litros</code> · já importadas: ${nA} linha(s). <a href="modelos/modelo_abastecimento.csv" download>Modelo</a></p>
-          <input type="file" accept=".csv,.txt,text/csv" data-imp="abastecimentos" ${bloqueado ? 'disabled' : ''}><div id="prev-abastecimentos"></div></section>
-      </div>`;
+    const doMes = arr => (arr || []).filter(v => v.competencia === c.id);
+    const nV = doMes(S.dados.viagens).length, nA = doMes(S.dados.abastecimentos).length;
+    const fontes = arr => [...new Set(doMes(arr).map(x => x.fonte).filter(Boolean))].join(', ');
+    const semRodo = (S.dados.faltam || []).includes('carregamentos_rodotrem');
+    el.innerHTML = `${barraComp(el)}<h1>Relatórios do mês</h1>
+      <p class="mut">Suba os PDFs do GESCOR do jeito que saem do sistema. O app lê, liga cada nome a um motorista e grava as viagens e os abastecimentos do mês ${dataBR(c.inicio)} a ${dataBR(c.fim)}. Os carregamentos do rodotrem são lançados à mão, logo abaixo.</p>
+      ${bloqueado ? '<div class="aviso-box bad">Este mês já foi enviado à Diretoria. Para importar ou lançar de novo, ele precisa voltar para lançamentos.</div>' : ''}
+      <section class="cartao"><h2>Relatórios do GESCOR (PDF)</h2>
+        <p class="mut">Pode escolher os dois de uma vez: <b>Relatório de Ocupação da Frota</b> (viagens) e <b>Gestão e consumo de veículos</b> (abastecimento), com o período do mês da bonificação.</p>
+        <p class="mut">Já gravado neste mês: ${nV} linha(s) de viagens${nV ? ` (${h(fontes(S.dados.viagens))})` : ''} e ${nA} abastecimento(s)${nA ? ` (${h(fontes(S.dados.abastecimentos))})` : ''}.</p>
+        <input type="file" id="g-pdf" accept="application/pdf,.pdf" multiple ${bloqueado ? 'disabled' : ''} aria-label="Escolher os PDFs do GESCOR">
+        <div id="g-res"></div>
+      </section>
+      <section class="cartao" id="rodo" style="margin-top:14px"><h2>Carregamentos do rodotrem</h2>
+        <p class="mut">O rodotrem não sai no relatório de ocupação. Lance cada carregamento aqui: cada um conta como uma viagem na produtividade do motorista.</p>
+        <div id="rodo-box"></div>
+      </section>
+      <details class="cartao" style="margin-top:14px"><summary><b>Outra forma: planilha CSV</b></summary>
+        <p class="mut">Aceita CSV com ponto e vírgula ou vírgula, e número com vírgula decimal. O motorista sai do cadastro placa x motorista, pela placa e pela data.</p>
+        <div class="duas">
+          <section><h2>Viagens</h2><p class="mut">Colunas: <code>placa;viagens;km;fonte</code>. <a href="modelos/modelo_viagens.csv" download>Modelo</a></p>
+            <input type="file" accept=".csv,.txt,text/csv" data-imp="viagens" ${bloqueado ? 'disabled' : ''}><div id="prev-viagens"></div></section>
+          <section><h2>Abastecimento</h2><p class="mut">Colunas: <code>placa;data;km;litros</code>. <a href="modelos/modelo_abastecimento.csv" download>Modelo</a></p>
+            <input type="file" accept=".csv,.txt,text/csv" data-imp="abastecimentos" ${bloqueado ? 'disabled' : ''}><div id="prev-abastecimentos"></div></section>
+        </div>
+      </details>`;
     ligarBarraComp(el);
     $$('[data-imp]', el).forEach(inp => {
       inp.onchange = async () => {
         const f = inp.files[0]; if (!f) return;
-        const buf = await new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => falha(r.error); r.readAsArrayBuffer(f); });
+        const buf = await lerArquivo(f);
         let txt; try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1252').decode(buf); }
         prepararImportacao(inp.dataset.imp, lerCSV(txt), c, $('#prev-' + inp.dataset.imp, el));
       };
     });
+    // ---- PDFs do GESCOR ----
+    const G = {};
+    const inp = $('#g-pdf', el), alvo = $('#g-res', el);
+    inp.onchange = async () => {
+      const fs = [...inp.files]; if (!fs.length) return;
+      alvo.innerHTML = '<p class="mut">Lendo os relatórios...</p>';
+      const erros = [];
+      try {
+        const pdfjs = await carregarPdfjs();
+        for (const f of fs) {
+          try {
+            const itens = await window.LeitorGescor.itensDoPdf(pdfjs, new Uint8Array(await lerArquivo(f)));
+            const r = window.LeitorGescor.ler(itens);
+            r.arquivo = f.name;
+            if (r.tipo === 'desconhecido') erros.push(`${f.name}: ${r.avisos[0]}`); else G[r.tipo] = r;
+          } catch (e) { console.warn(e); erros.push(`${f.name}: não consegui ler este PDF (${e.message || e}).`); }
+        }
+      } catch (e) {
+        console.warn(e);
+        alvo.innerHTML = '<div class="aviso-box bad">Não consegui abrir o leitor de PDF neste navegador. Tente pelo Chrome ou pelo Safari atualizado, ou use a planilha CSV.</div>';
+        return;
+      }
+      inp.value = '';
+      montarGescor(G, c, alvo, erros);
+    };
+    montarRodotrem(c, $('#rodo-box', el), bloqueado, semRodo);
   };
+
+  const lerArquivo = f => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => falha(r.error); r.readAsArrayBuffer(f); });
+  // pdf.js só é baixado quando alguém sobe um PDF (são 1,8 MB)
+  let _pdfjs = null;
+  function carregarPdfjs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (!_pdfjs) {
+      const base = new URL('vendor/pdfjs/', location.href).href;
+      _pdfjs = import(base + 'pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'; return m; })
+        .catch(e => { _pdfjs = null; throw e; });
+    }
+    return _pdfjs;
+  }
+  const FONTE_GESCOR = { viagens: 'Ocupação da Frota (GESCOR)', abastecimentos: 'Gestão e consumo de veículos (GESCOR)' };
+  const nomeProprio = s => limparNome(s).toLowerCase().replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase())
+    .replace(/ (Da|De|Do|Das|Dos|E)(?= )/g, m => m.toLowerCase());
+  const kmBR = v => Math.round(v).toLocaleString('pt-BR');
+  const ltBR = v => (Math.round(v * 100) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function montarGescor(G, c, alvo, errosLeitura) {
+    const L = window.LeitorGescor;
+    const veic = Object.fromEntries(S.dados.veiculos.map(v => [L.limparPlaca(v.placa), v]));
+    const mots = S.dados.motoristas.filter(m => m.ativo !== false).sort((a, b) => a.nome.localeCompare(b.nome));
+    const apelidos = S.dados.motorista_apelidos || [];
+    const semApelidos = (S.dados.faltam || []).includes('motorista_apelidos');
+    const noMes = d => !!d && d >= c.inicio && d <= c.fim;
+    const ocup = G.ocupacao, cons = G.consumo;
+    const cards = [], novas = {}, foraData = { viagens: 0, abastecimentos: 0 };
+    const tiposOk = (S.dados.tipos || []).map(t => t.codigo);
+    // caminhão que ainda não está no cadastro: sugere o tipo pela capacidade do relatório
+    const tipoPelaCap = cap => { if (!(cap > 0)) return ''; const t = cap <= 7000 ? '3/4' : cap <= 12000 ? 'toco' : cap <= 17000 ? 'truck' : cap <= 25000 ? 'bitruck' : 'rodotrem'; return tiposOk.includes(t) ? t : ''; };
+    const placaDe = p => { const k = L.limparPlaca(p); if (veic[k]) return veic[k].placa; if (!novas[k]) novas[k] = { placa: k, viagens: 0, abast: 0, cap: null, tipo: '' }; return k; };
+    const entra = p => !!veic[L.limparPlaca(p)] || !!(novas[p] && novas[p].tipo && novas[p].tipo !== '__fora');
+    const periodoTxt = r => r.periodo ? `${dataBR(r.periodo.inicio)} a ${dataBR(r.periodo.fim)}` : 'período não encontrado';
+    const avisoPeriodo = r => {
+      if (!r.periodo || (r.periodo.inicio === c.inicio && r.periodo.fim === c.fim)) return '';
+      if (r.periodo.inicio >= c.inicio && r.periodo.fim <= c.fim)
+        return `<li>O relatório cobre só parte do mês (${periodoTxt(r)}; o mês vai até ${dataBR(c.fim)}). Pode gravar agora e subir de novo no fim do mês com o período inteiro, com "Substituir" marcado.</li>`;
+      return `<li class="bad">O relatório é de ${periodoTxt(r)} e o mês da bonificação vai de ${dataBR(c.inicio)} a ${dataBR(c.fim)}. Só entra o que cair dentro do mês.</li>`;
+    };
+    // viagens do relatório que entram (placa no cadastro e data dentro do mês)
+    const vOk = [];
+    if (ocup) {
+      for (const v of ocup.viagens) {
+        if (!noMes(v.data)) { foraData.viagens++; continue; }
+        const placa = placaDe(v.placa);
+        if (novas[placa]) { novas[placa].viagens++; if (v.capacidade > 0) novas[placa].cap = Math.max(novas[placa].cap || 0, v.capacidade); }
+        vOk.push(Object.assign({}, v, { placa }));
+      }
+      const km = ocup.viagens.reduce((s, x) => s + num(x.km), 0);
+      cards.push(`<li><b>Ocupação da Frota</b> · ${periodoTxt(ocup)} · ${ocup.viagens.length} viagens${ocup.totalRelatorio !== null && ocup.totalRelatorio !== undefined ? ` (o relatório diz ${ocup.totalRelatorio})` : ''} · ${kmBR(km)} km · ${new Set(ocup.viagens.map(x => x.placa)).size} placas</li>${avisoPeriodo(ocup)}${(ocup.avisos || []).map(a => `<li>${h(a)}</li>`).join('')}`);
+    }
+    const aOk = [];
+    if (cons) {
+      for (const a of cons.abastecimentos) {
+        if (!noMes(a.data)) { foraData.abastecimentos++; continue; }
+        const placa = placaDe(a.placa);
+        if (novas[placa]) novas[placa].abast++;
+        aOk.push(Object.assign({}, a, { placa }));
+      }
+      const lt = cons.abastecimentos.reduce((s, x) => s + num(x.litros), 0);
+      cards.push(`<li><b>Gestão e consumo de veículos</b> · ${periodoTxt(cons)} · ${cons.abastecimentos.length} abastecimentos · ${ltBR(lt)} L</li>${avisoPeriodo(cons)}${(cons.avisos || []).map(a => `<li>${h(a)}</li>`).join('')}`);
+    }
+    // nomes do relatório de ocupação
+    const nomes = {};
+    for (const v of vOk) {
+      const n = L.normNome(v.motorista) || '(sem motorista no relatório)';
+      const x = nomes[n] || (nomes[n] = { nome: v.motorista || '', n, viagens: 0, km: 0, placas: {} });
+      x.viagens++; x.km += num(v.km);
+      const p = x.placas[v.placa] || (x.placas[v.placa] = { viagens: 0, km: 0 }); p.viagens++; p.km += num(v.km);
+    }
+    const lista = Object.values(nomes).sort((a, b) => b.viagens - a.viagens || a.n.localeCompare(b.n));
+    const placaPrincipal = x => (Object.entries(x.placas).filter(([p]) => entra(p)).sort((a, b) => b[1].viagens - a[1].viagens || b[1].km - a[1].km)[0] || Object.entries(x.placas)[0])[0];
+    for (const x of lista) {
+      x.placa = Object.entries(x.placas).sort((a, b) => b[1].viagens - a[1].viagens || b[1].km - a[1].km)[0][0];
+      const ach = x.nome ? L.acharMotorista(x.nome, mots, apelidos) : null;
+      x.auto = ach; x.escolha = ach ? ach.id : (x.nome ? '__novo' : '__ignorar');
+    }
+    const listaNovas = Object.values(novas).sort((a, b) => b.viagens - a.viagens || b.abast - a.abast || a.placa.localeCompare(b.placa));
+    for (const x of listaNovas) x.tipo = tipoPelaCap(x.cap);
+    const erros = errosLeitura || [];
+    if (!ocup && !cons) {
+      alvo.innerHTML = erros.length ? `<ul class="alertas">${erros.map(e => `<li class="bad">${h(e)}</li>`).join('')}</ul>` : '';
+      return;
+    }
+    const opcoes = x => `<option value="">Escolha</option>${mots.map(m => `<option value="${m.id}" ${x.escolha === m.id ? 'selected' : ''}>${h(m.nome)}</option>`).join('')}
+      <option value="__novo" ${x.escolha === '__novo' ? 'selected' : ''} ${x.nome ? '' : 'disabled'}>Cadastrar motorista novo com esse nome</option>
+      <option value="__ignorar" ${x.escolha === '__ignorar' ? 'selected' : ''}>Deixar de fora</option>`;
+    const como = { apelido: 'ligado antes', igual: 'mesmo nome', parecido: 'nome parecido: confira' };
+    alvo.innerHTML = `<ul class="alertas" style="margin-top:12px">${cards.join('')}${erros.map(e => `<li class="bad">${h(e)}</li>`).join('')}
+        ${foraData.viagens || foraData.abastecimentos ? `<li>Fora do mês (ficam de fora): ${foraData.viagens} viagem(ns) e ${foraData.abastecimentos} abastecimento(s)</li>` : ''}</ul>
+      ${listaNovas.length ? `<h3>Caminhões que não estão no cadastro</h3><p class="mut">O tipo define a meta de viagens e de km/L. Quando o relatório traz a capacidade, o app já sugere o tipo: confira.</p>
+        <div class="scroll"><table><thead><tr><th>Placa</th><th>No relatório</th><th>Capacidade</th><th>Cadastrar como</th></tr></thead><tbody>
+        ${listaNovas.map((x, i) => `<tr><td>${h(x.placa)}</td><td>${[x.viagens ? x.viagens + ' viagem(ns)' : '', x.abast ? x.abast + ' abastecimento(s)' : ''].filter(Boolean).join(' · ')}</td><td>${x.cap ? kmBR(x.cap) + ' L' : '—'}</td>
+          <td><select data-novap="${i}" aria-label="Tipo do caminhão ${h(x.placa)}"><option value="">Escolha</option>${(S.dados.tipos || []).map(t => `<option value="${h(t.codigo)}" ${x.tipo === t.codigo ? 'selected' : ''}>${h(t.nome || t.codigo)}</option>`).join('')}
+            <option value="__fora">Deixar de fora</option></select></td></tr>`).join('')}</tbody></table></div>` : ''}
+      ${lista.length ? `<h3>Quem é quem</h3><p class="mut">Cada nome do relatório de ocupação precisa estar ligado a um motorista do cadastro. O app guarda a ligação para os próximos meses.</p>
+        <div class="scroll"><table><thead><tr><th>Nome no relatório</th><th>Viagens</th><th>Placa principal</th><th>Ligar a</th></tr></thead><tbody>
+        ${lista.map((x, i) => `<tr><td>${h(x.nome || '(sem nome)')}${x.auto ? ` <span class="pill ${x.auto.como === 'parecido' ? 'warn' : 'ok'}">${como[x.auto.como]}</span>` : ''}</td><td>${x.viagens}</td><td>${h(x.placa)}</td>
+          <td><select data-nome="${i}" aria-label="Motorista para ${h(x.nome || 'sem nome')}" style="min-width:220px">${opcoes(x)}</select></td></tr>`).join('')}</tbody></table></div>
+        <label class="lin"><input type="checkbox" id="g-vinc" checked> Ligar cada motorista à placa em que mais rodou, a partir de ${dataBR(c.inicio)}, quando a placa e o motorista estiverem sem vínculo no mês</label>
+        <div id="g-vinc-lista" class="mut"></div>` : ''}
+      <label class="lin"><input type="checkbox" id="g-subst" checked> Substituir o que já foi importado neste mês (evita contar duas vezes)</label>
+      <div id="g-resumo"></div>
+      <div class="acoes"><button class="btn pri" type="button" id="g-ok">Gravar</button></div>`;
+    const planoVinculos = () => {
+      const plano = [], placasUsadas = new Set();
+      const vincNoMes = (campo, val) => S.dados.vinculos.some(v => v[campo] === val && (!v.fim || v.fim >= c.inicio));
+      for (const x of lista) {
+        if (!x.escolha || x.escolha === '__ignorar' || !entra(x.placa)) continue;
+        if (placasUsadas.has(x.placa) || vincNoMes('placa', x.placa)) continue;
+        if (x.escolha !== '__novo' && vincNoMes('motorista_id', x.escolha)) continue;
+        placasUsadas.add(x.placa); plano.push(x);
+      }
+      return plano;
+    };
+    const resumo = () => {
+      lista.forEach((x, i) => { x.placa = placaPrincipal(x); const sl = alvo.querySelector(`[data-nome="${i}"]`); if (sl) sl.closest('tr').cells[2].textContent = x.placa; });
+      const pendP = listaNovas.filter(x => !x.tipo).length;
+      const vEntra = vOk.filter(v => entra(v.placa)), aEntra = aOk.filter(a => entra(a.placa));
+      const pend = lista.filter(x => !x.escolha).length;
+      const novos = lista.filter(x => x.escolha === '__novo').length;
+      const fora2 = lista.filter(x => x.escolha === '__ignorar').reduce((s, x) => s + x.viagens, 0);
+      const ligados = new Set(lista.filter(x => x.escolha && x.escolha !== '__ignorar').map(x => x.n));
+      const nViag = vEntra.filter(v => ligados.has(L.normNome(v.motorista) || '(sem motorista no relatório)')).length;
+      const novasP = listaNovas.filter(x => x.tipo && x.tipo !== '__fora').length;
+      const foraP = listaNovas.filter(x => x.tipo === '__fora');
+      const plano = $('#g-vinc', alvo) && $('#g-vinc', alvo).checked ? planoVinculos() : [];
+      const lv = $('#g-vinc-lista', alvo);
+      if (lv) lv.innerHTML = plano.length ? 'Vínculos novos: ' + plano.map(x => `${h(x.placa)} → ${h(x.escolha === '__novo' ? nomeProprio(x.nome) : nomeMot(x.escolha))}`).join(' · ') : ($('#g-vinc', alvo) && $('#g-vinc', alvo).checked ? 'Nenhum vínculo novo: as placas e os motoristas já têm vínculo no mês.' : '');
+      // abastecimentos sem motorista depois dos vínculos
+      const comVinc = new Set(plano.map(x => x.placa));
+      const semMot = [...new Set(aEntra.filter(a => !comVinc.has(a.placa) && !vinculoHoje(a.placa, a.data)).map(a => a.placa))];
+      $('#g-resumo', alvo).innerHTML = `<p>Vai gravar: <b>${nViag}</b> viagem(ns)${ocup ? '' : ' (sem relatório de ocupação)'} e <b>${aEntra.length}</b> abastecimento(s)${novasP ? ` · <b>${novasP}</b> caminhão(ões) novo(s)` : ''}${novos ? ` · <b>${novos}</b> motorista(s) novo(s)` : ''}${fora2 ? ` · ${fora2} viagem(ns) de nomes deixados de fora` : ''}.</p>
+        ${foraP.length ? `<p class="mut">Placas deixadas de fora: ${foraP.map(x => h(x.placa)).join(', ')}.</p>` : ''}
+        ${pendP ? `<p class="bad">Falta escolher o tipo de ${pendP} caminhão(ões).</p>` : ''}
+        ${pend ? `<p class="bad">Falta escolher o motorista de ${pend} nome(s).</p>` : ''}
+        ${semMot.length ? `<p class="mut">Abastecimentos sem motorista no cadastro (entram, mas só contam para alguém depois de ligar a placa em Placas e motoristas): ${semMot.map(h).join(', ')}</p>` : ''}`;
+      $('#g-ok', alvo).disabled = !!pend || !!pendP || (!nViag && !aEntra.length) || compAtual().status !== 'aberta';
+    };
+    $$('[data-novap]', alvo).forEach(s => { s.onchange = () => { listaNovas[+s.dataset.novap].tipo = s.value; resumo(); }; });
+    $$('[data-nome]', alvo).forEach(s => { s.onchange = () => { lista[+s.dataset.nome].escolha = s.value; resumo(); }; });
+    if ($('#g-vinc', alvo)) $('#g-vinc', alvo).onchange = resumo;
+    resumo();
+    $('#g-ok', alvo).onclick = async () => {
+      const b = $('#g-ok', alvo); b.disabled = true;
+      const passo = t => { b.textContent = t; };
+      try {
+        const plano = $('#g-vinc', alvo) && $('#g-vinc', alvo).checked ? planoVinculos() : [];
+        // 0. caminhões novos, com o tipo escolhido
+        let nCam = 0;
+        for (const x of listaNovas.filter(y => y.tipo && y.tipo !== '__fora')) {
+          passo('Cadastrando caminhões...');
+          await S.D.inserir('veiculos', { placa: x.placa, tipo: x.tipo, ativo: true });
+          nCam++;
+        }
+        // 1. motoristas novos
+        let nNovos = 0;
+        for (const x of lista.filter(y => y.escolha === '__novo')) {
+          passo('Cadastrando motoristas...');
+          const nome = nomeProprio(x.nome);
+          const existe = S.dados.motoristas.find(m => L.normNome(m.nome) === L.normNome(nome));
+          x.id = existe ? existe.id : (await S.D.inserir('motoristas', { nome, ativo: true })).id;
+          if (!existe) nNovos++;
+        }
+        for (const x of lista) if (x.escolha && !['__novo', '__ignorar'].includes(x.escolha)) x.id = x.escolha;
+        // 2. ligação nome do relatório → motorista, para os próximos meses
+        if (!semApelidos) {
+          const ap = lista.filter(x => x.id && x.nome && x.escolha !== '__novo' && (!x.auto || x.auto.id !== x.id || x.auto.como === 'parecido') && L.normNome(nomeMot(x.id)) !== x.n)
+            .map(x => ({ nome: x.n, motorista_id: x.id }));
+          if (ap.length) { passo('Guardando os nomes...'); await S.D.upsert('motorista_apelidos', ap, ['nome']); }
+        }
+        // 3. vínculos placa x motorista
+        let nVinc = 0;
+        for (const x of plano) {
+          if (!x.id) continue;
+          passo('Ligando as placas...');
+          await gravarVinculo('inserir', { motorista_id: x.id, placa: x.placa, inicio: c.inicio, fim: null, motivo: 'Relatório de Ocupação da Frota (GESCOR)' });
+          nVinc++;
+        }
+        if (nVinc) S.dados = await S.D.carregar();
+        const subst = $('#g-subst', alvo).checked;
+        // 4. viagens: uma linha por placa e motorista, com o número de diários e o km
+        let nV2 = 0;
+        if (ocup) {
+          const ag = {};
+          for (const v of vOk.filter(y => entra(y.placa))) {
+            const x = nomes[L.normNome(v.motorista) || '(sem motorista no relatório)'];
+            if (!x || !x.id) continue;
+            const k = v.placa + '|' + x.id;
+            const a = ag[k] || (ag[k] = { competencia: c.id, placa: v.placa, motorista_id: x.id, viagens: 0, km: 0, fonte: FONTE_GESCOR.viagens });
+            a.viagens++; a.km += num(v.km); nV2++;
+          }
+          passo('Gravando as viagens...');
+          if (subst) await S.D.excluir('viagens', { competencia: c.id });
+          const linhas = Object.values(ag).map(a => Object.assign(a, { km: Math.round(a.km) }));
+          if (linhas.length) await S.D.inserirVarios('viagens', linhas);
+        }
+        // 5. abastecimentos: o motorista sai do vínculo da placa na data
+        if (cons) {
+          passo('Gravando os abastecimentos...');
+          if (subst) await S.D.excluir('abastecimentos', { competencia: c.id });
+          const linhas = aOk.filter(a => entra(a.placa)).map(a => ({ competencia: c.id, placa: a.placa, data: a.data, km: a.km, litros: a.litros, fonte: FONTE_GESCOR.abastecimentos }));
+          if (linhas.length) await S.D.inserirVarios('abastecimentos', linhas);
+        }
+        await depoisDeGravar([ocup ? `${nV2} viagens` : null, cons ? `${aOk.filter(a => entra(a.placa)).length} abastecimentos` : null].filter(Boolean).join(' e ') + ' gravados'
+          + (nCam ? ` · ${nCam} caminhão(ões) novo(s)` : '') + (nNovos ? ` · ${nNovos} motorista(s) novo(s)` : '') + (nVinc ? ` · ${nVinc} vínculo(s)` : ''));
+      } catch (e) { erro(e); b.textContent = 'Gravar'; b.disabled = false; }
+    };
+  }
+
+  // ---- Carregamentos do rodotrem (arquivo 12), lançados à mão ----
+  function montarRodotrem(c, box, bloqueado, semTabela) {
+    if (semTabela) { box.innerHTML = '<div class="aviso-box">Falta rodar o arquivo 12 no banco para lançar os carregamentos do rodotrem.</div>'; return; }
+    const lista = (S.dados.carregamentos_rodotrem || []).filter(x => x.competencia === c.id).sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
+    const ativos = S.dados.veiculos.filter(v => v.ativo !== false);
+    const rodos = ativos.filter(v => v.tipo === 'rodotrem').map(v => v.placa).sort();
+    const outras = ativos.filter(v => v.tipo !== 'rodotrem').map(v => v.placa).sort();
+    const mots = S.dados.motoristas.filter(m => m.ativo !== false).sort((a, b) => a.nome.localeCompare(b.nome));
+    const hoje = hojeISO(), max = hoje < c.fim ? hoje : c.fim;
+    const porMot = {};
+    for (const x of lista) porMot[x.motorista_id || ''] = (porMot[x.motorista_id || ''] || 0) + 1;
+    box.innerHTML = `<form id="f-rodo" class="duas" style="gap:10px">
+        <div><label for="r-data">Data do carregamento</label><input id="r-data" type="date" min="${c.inicio}" max="${max}" value="${max}" required></div>
+        <div><label for="r-placa">Placa</label><select id="r-placa" required><option value="">Escolha</option>
+          ${rodos.length ? `<optgroup label="Rodotrem">${rodos.map(p => `<option>${h(p)}</option>`).join('')}</optgroup>` : ''}
+          ${outras.length ? `<optgroup label="Outras placas">${outras.map(p => `<option>${h(p)}</option>`).join('')}</optgroup>` : ''}</select></div>
+        <div><label for="r-mot">Motorista</label><select id="r-mot"><option value="">Pelo cadastro da placa</option>${mots.map(m => `<option value="${m.id}">${h(m.nome)}</option>`).join('')}</select></div>
+        <div><label for="r-orig">Origem e destino</label><input id="r-orig" required placeholder="Ex.: Base São Luís → Marabá"></div>
+        <div><label for="r-lt">Litros</label><input id="r-lt" type="number" min="1" step="1" inputmode="numeric" required></div>
+        <div><label for="r-prod">Produto</label><select id="r-prod"><option value="">—</option><option>S10</option><option>S500</option><option>Gasolina</option><option>Etanol</option><option>Outro</option></select></div>
+        <div style="grid-column:1/-1"><label for="r-obs">Observação</label><input id="r-obs" placeholder="Opcional (ex.: nº da NF ou do pedido)"></div>
+        <div class="acoes" style="grid-column:1/-1"><button class="btn pri" type="submit" id="r-ok" ${bloqueado ? 'disabled' : ''}>Lançar carregamento</button></div>
+      </form>
+      <h3>Lançados no mês (${lista.length})</h3>
+      ${lista.length ? `<p class="mut">${Object.entries(porMot).map(([mid, n]) => `${h(mid ? nomeMot(mid) : 'Sem motorista')}: ${n}`).join(' · ')}</p>
+        <div class="scroll"><table><thead><tr><th>Data</th><th>Placa</th><th>Motorista</th><th>Origem e destino</th><th>Litros</th><th></th></tr></thead><tbody>
+        ${lista.map(x => `<tr><td>${dataBR(x.data)}</td><td>${h(x.placa)}</td><td>${h(x.motorista_id ? nomeMot(x.motorista_id) : 'Sem motorista')}</td>
+          <td>${h(x.origem)}${x.produto ? ` · ${h(x.produto)}` : ''}${x.obs ? `<br><small class="mut">${h(x.obs)}</small>` : ''}</td><td>${kmBR(num(x.litros))}</td>
+          <td>${bloqueado ? '' : `<button class="btn peq" type="button" data-rx="${x.id}">Excluir</button>`}</td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="vazio">Nenhum carregamento lançado neste mês.</div>'}`;
+    const sel = $('#r-placa', box), sm = $('#r-mot', box), dt = $('#r-data', box);
+    const sugerir = () => { const v = sel.value ? vinculoHoje(sel.value, dt.value) : null; sm.value = v ? v.motorista_id : ''; };
+    sel.onchange = sugerir; dt.onchange = sugerir;
+    $('#f-rodo', box).onsubmit = async ev => {
+      ev.preventDefault();
+      const b = $('#r-ok', box); b.disabled = true;
+      try {
+        const lt = Number($('#r-lt', box).value);
+        if (!(lt > 0)) throw new Error('Informe os litros carregados');
+        if (!$('#r-orig', box).value.trim()) throw new Error('Informe a origem e o destino');
+        await S.D.inserir('carregamentos_rodotrem', { competencia: c.id, data: dt.value, placa: sel.value, motorista_id: sm.value || null,
+          origem: $('#r-orig', box).value.trim(), litros: lt, produto: $('#r-prod', box).value || null, obs: $('#r-obs', box).value.trim() || null });
+        await depoisDeGravar('Carregamento lançado');
+      } catch (e) { erro(e); b.disabled = false; }
+    };
+    $$('[data-rx]', box).forEach(b => {
+      let armado = null;
+      b.onclick = async () => {
+        if (!armado) { b.textContent = 'Toque de novo para excluir'; armado = setTimeout(() => { armado = null; b.textContent = 'Excluir'; }, 4000); return; }
+        clearTimeout(armado); b.disabled = true;
+        try { await S.D.excluir('carregamentos_rodotrem', { id: b.dataset.rx }); await depoisDeGravar('Carregamento excluído'); } catch (e) { erro(e); b.disabled = false; }
+      };
+    });
+  }
   function prepararImportacao(tipo, csv, c, alvo) {
     const placas = Object.fromEntries(S.dados.veiculos.map(v => [v.placa.replace(/[^A-Z0-9]/gi, '').toUpperCase(), v]));
     const tipos = Object.fromEntries(S.dados.tipos.map(t => [t.codigo, t]));
